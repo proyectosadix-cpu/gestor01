@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="es-CL">
+<head>
+<meta charset="utf-8">
+<title>Gestor Integral de Mantenimiento &amp; Activos</title>
+<meta name="claude:search" content="Sistema CMMS para controlar el mantenimiento de edificios, vehículos, bombas hidráulicas y generadores. Incluye dashboard de KPIs, alertas con semáforo, calendario mensual, inventario donde se añaden y eliminan activos, y bitácora de órdenes de trabajo exportable a Excel (.xlsx), con respaldo completo del inventario en JSON para copiar y restaurar. Estilo industrial azul pizarra con modo oscuro.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>tailwind.config={darkMode:'class'}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{font-family:'IBM Plex Sans',system-ui,'Segoe UI',Arial,sans-serif}body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:40;background:#1e293b}</style>
+</head>
+<body class="bg-slate-100 text-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-screen">
+<header class="bg-slate-800 text-white sticky z-20" style="top:env(safe-area-inset-top,0px)">
+ <div class="max-w-6xl mx-auto px-3 py-2 flex items-center justify-between gap-2">
+  <h1 class="font-bold text-base sm:text-lg">⚙️ Gestor Integral de Mantenimiento &amp; Activos</h1>
+  <div class="flex gap-1"><button onclick="bkModal()" class="px-2 py-1 rounded bg-blue-700 hover:bg-blue-600 text-sm">💾 Respaldo</button><button onclick="th()" class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-sm" aria-label="Cambiar tema">🌓 Tema</button></div>
+ </div>
+ <nav id="nav" class="max-w-6xl mx-auto px-3 pb-2 flex gap-1 overflow-x-auto"></nav>
+</header>
+<main id="main" class="max-w-6xl mx-auto p-3"></main>
+<div id="m"></div>
+<script>
+const $=s=>document.querySelector(s);
+const T=(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate())})();
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const P=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const addM=(d,m)=>{const x=new Date(d),dy=x.getDate();x.setDate(1);x.setMonth(x.getMonth()+m);x.setDate(Math.min(dy,new Date(x.getFullYear(),x.getMonth()+1,0).getDate()));return x};
+const off=n=>{const x=new Date(T);x.setDate(x.getDate()+n);return x};
+const dl=d=>Math.round((d-T)/864e5);
+const F=s=>s?s.split('-').reverse().join('/'):'—';
+const N=n=>String(Math.round(Number(n)||0)).replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const U=(o,m)=>iso(addM(off(o),-m));
+const BG=['bg-emerald-600','bg-amber-500','bg-red-600'],BD=['border-l-emerald-600','border-l-amber-500','border-l-red-600'],LB=['Al día','Próximo','Vencido'];
+const IN='w-full rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2 py-1.5 text-sm font-normal mt-0.5';
+const B='px-3 py-1.5 rounded text-sm text-white ',B1=B+'bg-blue-700 hover:bg-blue-600',BR=B+'bg-red-600 hover:bg-red-500',B2='px-3 py-1.5 rounded text-sm border border-slate-400';
+const card='bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700';
+const TP=['Preventiva','Correctiva','Inspección estructural'];
+const badge=l=>`<span class="${BG[l]} text-white text-xs font-semibold px-2 py-0.5 rounded">${LB[l]}</span>`;
+const R={
+edif:{n:'Edificios',e:'🏢',f:[['nombre','Nombre'],['ubic','Ubicación'],['elemento','Elemento','s',['Fachada','Techumbre','Fisura/grieta','Asentamiento','Filtración','No estructural']],['sev','Severidad','s',['Leve','Moderado','Crítico']],['intM','Intervalo de inspección (meses)','n'],['ult','Última inspección','d'],['resp','Responsable']]},
+veh:{n:'Vehículos',e:'🚚',f:[['nombre','Patente'],['marca','Marca y modelo'],['anio','Año','n'],['odo','Odómetro actual (km)','n'],['proxKm','Próximo servicio (km)','n'],['intKm','Intervalo (km)','n'],['tarea','Tarea','s',['Cambio de aceite','Frenos','Neumáticos','Revisión técnica']],['ult','Último servicio','d'],['intM','Intervalo (meses)','n'],['rt','Vencimiento revisión técnica','d'],['resp','Responsable']]},
+bomba:{n:'Bombas',e:'💧',f:[['nombre','TAG'],['marca','Marca'],['kw','Potencia (kW)','n'],['hor','Horómetro actual (h)','n'],['proxH','Próximo servicio (h)','n'],['intH','Intervalo (h)','n'],['tarea','Tarea','s',['Sellos mecánicos','Rodamientos','Presión de descarga','Vibración','Válvulas','Purga']],['pres','Presión nominal (bar)','n'],['vib','Última vibración (mm/s)','n'],['ult','Último servicio','d'],['intM','Intervalo (meses)','n'],['resp','Responsable']]},
+gen:{n:'Generadores',e:'⚡',f:[['nombre','TAG'],['kva','Potencia (kVA)','n'],['comb','Combustible','s',['Diésel','Gas','Gasolina']],['hor','Horómetro actual (h)','n'],['proxH','Próximo servicio (h)','n'],['intH','Intervalo (h)','n'],['nivel','Nivel de combustible (%)','n'],['bat','Fecha de batería','d'],['tarea','Tarea','s',['Aceite y filtros','Baterías','Prueba ATS','Prueba en vacío/carga']],['ult','Último servicio','d'],['intM','Intervalo (meses)','n'],['resp','Responsable']]}};
+const sub=a=>({edif:`${a.elemento} · ${a.ubic||''}`,veh:`${a.marca||''} ${a.anio||''} · ${a.tarea}`,bomba:`${a.marca||''} ${a.kw} kW · ${a.tarea}`,gen:`${a.kva} kVA ${a.comb} · ${a.tarea}`})[a.rubro];
+
+function demoA(){const e=(nombre,ubic,elemento,sev,intM,o)=>({rubro:'edif',nombre,ubic,elemento,sev,intM,ult:U(o,intM),resp:'M. Rojas'});
+const v=(nombre,marca,anio,odo,proxKm,tarea,o,rt)=>({rubro:'veh',nombre,marca,anio,odo,proxKm,intKm:10000,tarea,ult:U(o,6),intM:6,rt:iso(off(rt)),resp:'J. Pérez'});
+const b=(nombre,marca,kw,hor,proxH,tarea,o)=>({rubro:'bomba',nombre,marca,kw,hor,proxH,intH:500,tarea,pres:6,vib:2.1,ult:U(o,6),intM:6,resp:'C. Soto'});
+const g=(nombre,kva,hor,proxH,nivel,tarea,o)=>({rubro:'gen',nombre,kva,comb:'Diésel',hor,proxH,intH:250,nivel,bat:iso(off(-200)),tarea,ult:U(o,3),intM:3,resp:'P. Vera'});
+return[e('Edificio Central','Sede principal','Fachada','Leve',12,90),e('Bodega Norte','Patio de carga','Techumbre','Moderado',6,20),e('Torre Administrativa','Sede principal','Fisura/grieta','Crítico',3,40),e('Planta Sur','Sector procesos','Filtración','Leve',12,-15),
+v('KLPZ-45','Toyota Hilux',2021,48200,49000,'Cambio de aceite',100,200),v('HJTB-12','Mercedes Atego',2019,120000,130000,'Frenos',60,150),v('RDSX-77','Ford Ranger',2020,91500,90000,'Neumáticos',45,120),v('BWNC-33','Hyundai H1',2022,30000,40000,'Revisión técnica',80,12),
+b('BH-101','Grundfos',15,3200,3400,'Sellos mecánicos',70),b('BH-102','KSB',22,5980,6000,'Rodamientos',90),b('BH-103','Pedrollo',7.5,1200,1500,'Vibración',-10),b('BH-104','Grundfos',30,800,1300,'Válvulas',60),
+g('GE-201',250,1180,1400,80,'Aceite y filtros',50),g('GE-202',400,900,1150,60,'Prueba ATS',25),g('GE-203',150,1520,1500,55,'Prueba en vacío/carga',30),g('GE-204',500,300,550,90,'Baterías',70)].map((a,i)=>({id:'a'+i,...a}))}
+function demoO(A){const x=(i,tipo,d,resp,desc,costo,rep,lect)=>({id:'o'+i+d,aid:A[i].id,an:A[i].nombre,rubro:A[i].rubro,tipo,fecha:iso(off(d)),resp,desc,costo,rep,lect});
+return[x(0,TP[2],-300,'M. Rojas','Inspección anual de fachada sin hallazgos',150000,'—','Leve'),x(2,TP[2],-45,'M. Rojas','Fisura en muro eje C, se instalan testigos',220000,'Yeso, testigos','Crítico'),x(4,TP[0],-150,'J. Pérez','Cambio de aceite y filtros',85000,'Aceite 5W30, filtros',38200),x(6,TP[1],-90,'J. Pérez','Cambio de pastillas de freno',140000,'Pastillas',80500),x(8,TP[0],-120,'C. Soto','Cambio de sello mecánico',310000,'Sello mecánico',3000),x(12,TP[0],-80,'P. Vera','Aceite, filtros y prueba en carga',260000,'Aceite 15W40, filtros',1180)]}
+
+const S={a:[],ot:[],v:'dash',q:'',fr:'',fe:'',cm:{y:T.getFullYear(),m:T.getMonth()}};
+function save(){try{localStorage.setItem('cmms_v1',JSON.stringify({a:S.a,ot:S.ot}))}catch(e){}}
+(function(){let d=null,t=null;try{d=JSON.parse(localStorage.getItem('cmms_v1'));t=localStorage.getItem('cmms_t')}catch(e){}
+if(d&&d.a){S.a=d.a;S.ot=d.ot||[]}else{S.a=demoA();S.ot=demoO(S.a)}
+if(t?t==='d':matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.classList.add('dark')})();
+function th(){const d=document.documentElement.classList.toggle('dark');try{localStorage.setItem('cmms_t',d?'d':'l')}catch(e){}}
+
+function chk(a){const r=[],dd=(d,t,lim)=>{const n=dl(d);r.push({l:n<0?2:n<=lim?1:0,t:n<0?`${t} vencido hace ${-n} d`:`${t} en ${n} d`,w:n})};
+dd(addM(P(a.ult),+a.intM),a.rubro==='edif'?'Inspección':'Servicio',a.rubro==='edif'?60:30);
+if(a.rubro==='veh'){const k=a.proxKm-a.odo;r.push({l:k<0?2:k<=1000?1:0,t:k<0?`Sobrepasado por ${N(-k)} km`:`Faltan ${N(k)} km`,w:k/50});dd(P(a.rt),'Revisión técnica',30)}
+if(a.rubro==='bomba'||a.rubro==='gen'){const h=a.proxH-a.hor;r.push({l:h<0?2:h<=50?1:0,t:h<0?`Sobrepasado por ${N(-h)} h`:`Faltan ${N(h)} h`,w:h/2})}
+if(a.rubro==='edif'&&a.sev!=='Leve')r.push({l:a.sev==='Crítico'?2:1,t:'Severidad '+a.sev.toLowerCase(),w:-1});
+if(a.rubro==='gen'&&a.nivel<20)r.push({l:1,t:'Combustible bajo ('+a.nivel+'%)',w:0});
+const l=Math.max(...r.map(x=>x.l));return{l,r,m:r.filter(x=>x.l===l).sort((x,y)=>x.w-y.w)[0]}}
+const all=()=>S.a.map(a=>({a,s:chk(a)&&st(a)}));
+function st(a){return chk(a)}
+const ranked=()=>S.a.map(a=>({a,s:st(a)})).sort((x,y)=>y.s.l-x.s.l||x.s.m.w-y.s.m.w);
+
+function show(h){$('#m').innerHTML=`<div class="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-2" onclick="if(event.target===this)hide()"><div class="bg-white dark:bg-slate-800 rounded-lg w-full max-w-lg max-h-[90vh] overflow-y-auto p-4 shadow-xl">${h}</div></div>`}
+const hide=()=>{$('#m').innerHTML=''};
+const cancel=`<button onclick="hide()" class="${B2}">Cancelar</button>`;
+
+const kpi=(l,v,c)=>`<div class="${card} p-3"><div class="text-sm text-slate-500 dark:text-slate-400">${l}</div><div class="text-3xl font-bold ${c||''}">${v}</div></div>`;
+function rows(L){return L.length?L.map(({a,s})=>`<div class="${card} border-l-4 ${BD[s.l]} p-3 flex items-center gap-3"><div class="text-xl">${R[a.rubro].e}</div><div class="flex-1 min-w-0"><div class="font-semibold">${esc(a.nombre)} ${badge(s.l)}</div><div class="text-xs text-slate-500 dark:text-slate-400">${esc(sub(a))}</div><div class="text-sm mt-1">${s.r.filter(x=>x.l>0).map(x=>esc(x.t)).join(' · ')}</div></div><div class="flex flex-col gap-1"><button onclick="openOT('${a.id}')" class="${B1}">Resolver</button><button onclick="cf('del','${a.id}')" class="${BR} text-xs">Eliminar</button></div></div>`).join(''):`<div class="${card} p-6 text-center">Sin alertas pendientes. Todos los activos están al día.</div>`}
+const V={
+dash(){const L=ranked(),c=[0,0,0];L.forEach(x=>c[x.s.l]++);const t=L.length;
+return`${bkNote()}<div class="grid grid-cols-2 md:grid-cols-5 gap-2 mb-3">${kpi('Total de activos',t)}${kpi('Al día',c[0],'text-emerald-600')}${kpi('Próximos a vencer',c[1],'text-amber-500')}${kpi('Vencidos o críticos',c[2],'text-red-600')}${kpi('Cumplimiento',(t?Math.round(c[0]/t*100):0)+'%','text-blue-600 dark:text-blue-400')}</div>
+<div class="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4">${Object.entries(R).map(([k,r])=>{const x=S.a.filter(a=>a.rubro===k),q=[0,0,0];x.forEach(a=>q[st(a).l]++);return`<div class="${card} p-3"><div class="font-semibold mb-2">${r.e} ${r.n} (${x.length})</div><div class="flex h-3 rounded overflow-hidden bg-slate-200 dark:bg-slate-700">${q.map((n,i)=>n?`<div class="${BG[i]}" style="width:${n/x.length*100}%"></div>`:'').join('')}</div><div class="text-xs mt-1">🟢 ${q[0]} · 🟡 ${q[1]} · 🔴 ${q[2]}</div></div>`}).join('')}</div>
+<h2 class="font-semibold mb-2">Atención prioritaria</h2><div class="space-y-2">${rows(L.filter(x=>x.s.l>0).slice(0,5))}</div>`},
+al(){return`<h2 class="font-semibold mb-2">Bandeja de alertas por urgencia</h2><div class="space-y-2">${rows(ranked().filter(x=>x.s.l>0))}</div>`},
+cal(){const{y,m}=S.cm,pad=(new Date(y,m,1).getDay()+6)%7,dim=new Date(y,m+1,0).getDate(),E=evs();let c='';for(let i=0;i<pad;i++)c+='<div></div>';
+for(let d=1;d<=dim;d++){const k=iso(new Date(y,m,d)),e=E.filter(x=>x.d===k);c+=`<button onclick="day('${k}')" class="min-h-[64px] p-1 rounded border text-left text-xs bg-white dark:bg-slate-800 ${k===iso(T)?'border-2 border-blue-500':'border-slate-200 dark:border-slate-700'}"><div class="font-semibold">${d}</div><div class="flex flex-wrap gap-0.5">${e.slice(0,4).map(x=>`<span class="${BG[x.l]} text-white rounded px-1">${R[x.a.rubro].e}</span>`).join('')}${e.length>4?'+'+(e.length-4):''}</div></button>`}
+return`<div class="flex items-center gap-2 mb-3"><button onclick="cmv(-1)" class="${B2}">‹</button><h2 class="font-semibold capitalize flex-1 text-center">${new Date(y,m,1).toLocaleDateString('es-CL',{month:'long',year:'numeric'})}</h2><button onclick="cmv(1)" class="${B2}">›</button><button onclick="cmv(0)" class="${B2}">Hoy</button></div><div class="grid grid-cols-7 gap-1 text-center text-xs font-semibold mb-1">${['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(x=>`<div>${x}</div>`).join('')}</div><div class="grid grid-cols-7 gap-1">${c}</div><p class="text-xs mt-2 text-slate-500 dark:text-slate-400">🟢 al día · 🟡 próximo · 🔴 vencido. Toca un día para ver el detalle.</p>`},
+inv(){const o=(v,l,c)=>`<option value="${v}" ${String(c)===String(v)?'selected':''}>${l}</option>`;
+return`<div class="flex flex-wrap gap-2 mb-3"><input value="${esc(S.q)}" oninput="S.q=this.value;invList()" placeholder="Buscar activo…" class="${IN} sm:w-56 !mt-0"><select onchange="S.fr=this.value;invList()" class="${IN} sm:w-44 !mt-0">${o('','Todos los rubros',S.fr)}${Object.entries(R).map(([k,r])=>o(k,r.n,S.fr)).join('')}</select><select onchange="S.fe=this.value;invList()" class="${IN} sm:w-40 !mt-0">${o('','Todos los estados',S.fe)}${LB.map((l,i)=>o(i,l,S.fe)).join('')}</select></div><div id="invList"></div><div class="mt-4 flex gap-2"><button onclick="bkModal()" class="${B2} text-xs">💾 Respaldo</button><button onclick="cf('demo')" class="${B2} text-xs">Restaurar datos demo</button><button onclick="cf('clr')" class="${B2} text-xs">Borrar todo</button></div>`},
+ot(){const L=[...S.ot].sort((a,b)=>b.fecha.localeCompare(a.fecha));return`<div class="flex gap-2 mb-3"><span class="text-sm text-slate-500 dark:text-slate-400">Bitácora de mantenciones. Añade registros con “＋ Nueva OT” y quítalos con “Eliminar”.</span></div><div class="${card} overflow-x-auto"><table class="w-full text-sm"><thead class="text-left bg-slate-100 dark:bg-slate-700"><tr>${['Fecha','Tipo','Activo','Responsable','Descripción','Costo','Lectura',''].map(h=>`<th class="p-2">${h}</th>`).join('')}</tr></thead><tbody>${L.map(o=>`<tr class="border-t border-slate-200 dark:border-slate-700 align-top"><td class="p-2 whitespace-nowrap">${F(o.fecha)}</td><td class="p-2">${esc(o.tipo)}</td><td class="p-2">${R[o.rubro]?.e||''} ${esc(o.an)}</td><td class="p-2">${esc(o.resp)}</td><td class="p-2">${esc(o.desc)}${o.rep&&o.rep!=='—'?`<div class="text-xs text-slate-500 dark:text-slate-400">Repuestos: ${esc(o.rep)}</div>`:''}</td><td class="p-2 whitespace-nowrap">$${N(o.costo)}</td><td class="p-2">${isNaN(o.lect)?esc(o.lect):N(o.lect)}</td><td class="p-2"><button onclick="cf('delot','${o.id}')" class="${BR} text-xs">Eliminar</button></td></tr>`).join('')||`<tr><td colspan="8" class="p-4 text-center">Aún no hay órdenes de trabajo.</td></tr>`}</tbody></table></div>`}};
+function render(){const n=S.a.filter(a=>st(a).l>0).length;$('#nav').innerHTML=[['dash','📊 Dashboard'],['al','🚨 Alertas'+(n?` (${n})`:'')],['cal','📅 Calendario'],['inv','📦 Inventario'],['ot','🛠️ Órdenes de trabajo']].map(([k,l])=>`<button onclick="S.v='${k}';render()" class="px-3 py-1.5 rounded text-sm whitespace-nowrap ${S.v===k?'bg-blue-600 text-white':'bg-slate-700 text-slate-200 hover:bg-slate-600'}">${l}</button>`).join('');$('#main').innerHTML=`<div class="flex flex-wrap gap-2 mb-3"><button onclick="aModal()" class="${B1}">＋ Añadir activo</button><button onclick="openOT()" class="${B1}">＋ Nueva OT</button><button onclick="expXLSX()" class="${B2}">📗 Exportar todo a Excel (.xlsx)</button></div>`+V[S.v]();if(S.v==='inv')invList()}
+
+function invList(){const q=S.q.toLowerCase(),L=ranked().filter(({a,s})=>(!S.fr||a.rubro===S.fr)&&(S.fe===''||s.l==S.fe)&&JSON.stringify(a).toLowerCase().includes(q));
+$('#invList').innerHTML=L.length?`<div class="${card} overflow-x-auto"><table class="w-full text-sm"><thead class="text-left bg-slate-100 dark:bg-slate-700"><tr><th class="p-2">Estado</th><th class="p-2">Activo</th><th class="p-2">Situación</th><th class="p-2"></th></tr></thead><tbody>${L.map(({a,s})=>`<tr class="border-t border-slate-200 dark:border-slate-700"><td class="p-2">${badge(s.l)}</td><td class="p-2"><div class="font-semibold">${R[a.rubro].e} ${esc(a.nombre)}</div><div class="text-xs text-slate-500 dark:text-slate-400">${esc(sub(a))}</div></td><td class="p-2">${esc(s.m.t)}</td><td class="p-2 whitespace-nowrap text-right"><button onclick="openOT('${a.id}')" class="${B2} text-xs">OT</button> <button onclick="aModal('${a.id}')" class="${B2} text-xs">Editar</button> <button onclick="cf('del','${a.id}')" class="${BR} text-xs">Eliminar</button></td></tr>`).join('')}</tbody></table></div>`:`<div class="${card} p-6 text-center">No hay activos con estos filtros. Usa “Añadir activo” para crear uno.</div>`}
+
+function evs(){const o=[];S.a.forEach(a=>{const lim=a.rubro==='edif'?60:30,add=(d,t)=>{const n=dl(d);o.push({d:iso(d),a,t,l:n<0?2:n<=lim?1:0})};add(addM(P(a.ult),+a.intM),a.rubro==='edif'?'Inspección':'Servicio');if(a.rubro==='veh'&&a.rt)add(P(a.rt),'Revisión técnica')});return o}
+function cmv(d){const x=d?new Date(S.cm.y,S.cm.m+d,1):T;S.cm={y:x.getFullYear(),m:x.getMonth()};render()}
+function day(k){const e=evs().filter(x=>x.d===k);show(`<h2 class="font-bold mb-3">Vencimientos del ${F(k)}</h2>${e.map(x=>`<div class="flex items-center gap-2 py-2 border-t border-slate-200 dark:border-slate-700"><div class="flex-1"><div class="font-semibold">${R[x.a.rubro].e} ${esc(x.a.nombre)} ${badge(x.l)}</div><div class="text-xs">${x.t} · ${esc(sub(x.a))}</div></div><div class="flex flex-col gap-1"><button onclick="openOT('${x.a.id}')" class="${B1} text-xs">Registrar OT</button><button onclick="cf('del','${x.a.id}')" class="${BR} text-xs">Eliminar activo</button></div></div>`).join('')||'<p>Sin vencimientos este día.</p>'}<div class="text-right mt-3"><button onclick="hide()" class="${B2}">Cerrar</button></div>`)}
+
+const DEF=()=>({ult:iso(T),intM:6,intKm:10000,intH:500,anio:T.getFullYear(),bat:iso(T)});
+function flds(r,a){return R[r].f.map(([k,l,t,o])=>`<label class="block text-xs font-medium">${l}${t==='s'?`<select id="f_${k}" class="${IN}">${o.map(x=>`<option ${a[k]===x?'selected':''}>${x}</option>`).join('')}</select>`:`<input id="f_${k}" type="${t==='n'?'number':t==='d'?'date':'text'}" step="any" value="${esc(a[k]??'')}" class="${IN}">`}</label>`).join('')}
+function aModal(id){const a=id?S.a.find(x=>x.id===id):{rubro:'edif',...DEF()};show(`<h2 class="font-bold mb-3">${id?'Editar':'Añadir'} activo</h2><label class="block text-xs font-medium mb-2">Rubro<select id="rb" ${id?'disabled':''} onchange="$('#fl').innerHTML=flds(this.value,DEF())" class="${IN}">${Object.entries(R).map(([k,r])=>`<option value="${k}" ${a.rubro===k?'selected':''}>${r.e} ${r.n}</option>`).join('')}</select></label><div id="fl" class="grid grid-cols-1 sm:grid-cols-2 gap-2">${flds(a.rubro,a)}</div><p id="er" class="text-red-600 text-sm mt-2"></p><div class="flex justify-end gap-2 mt-3">${cancel}<button onclick="saveA('${id||''}')" class="${B1}">Guardar activo</button></div>`)}
+function saveA(id){const ex=id&&S.a.find(x=>x.id===id),rb=ex?ex.rubro:$('#rb').value,o=ex||{id:'a'+Date.now(),rubro:rb};
+R[rb].f.forEach(([k,,t])=>{const v=$('#f_'+k).value;o[k]=t==='n'?Number(v):v});
+if(!o.nombre.trim()||R[rb].f.some(([k,,t])=>t==='d'&&!o[k]))return $('#er').textContent='Indica el nombre o TAG y completa todas las fechas.';
+if(!ex)S.a.push(o);save();hide();render()}
+function cf(t,id){const a=S.a.find(x=>x.id===id),m={demo:['¿Restaurar los datos demo? Se perderán los cambios actuales.','Restaurar'],clr:['¿Borrar todos los activos y órdenes de trabajo?','Borrar todo'],del:[`¿Eliminar “${esc(a&&a.nombre)}”? Sus órdenes de trabajo se conservan en la bitácora.`,'Eliminar'],delot:['¿Eliminar esta orden de trabajo? Se quita de la bitácora, pero no revierte los contadores ni vencimientos del activo.','Eliminar']}[t];
+show(`<p class="mb-4">${m[0]}</p><div class="flex justify-end gap-2">${cancel}<button onclick="go('${t}','${id||''}')" class="${BR}">${m[1]}</button></div>`)}
+function go(t,id){if(t==='demo'){S.a=demoA();S.ot=demoO(S.a)}else if(t==='clr'){S.a=[];S.ot=[]}else if(t==='delot')S.ot=S.ot.filter(x=>x.id!==id);else S.a=S.a.filter(x=>x.id!==id);save();hide();render()}
+
+function openOT(id){if(!S.a.length)return show(`<p>Primero añade un activo desde el inventario.</p><div class="text-right mt-3"><button onclick="hide()" class="${B2}">Cerrar</button></div>`);const a=S.a.find(x=>x.id===id)||S.a[0],L=(i,l,h,c)=>`<label class="block text-xs font-medium ${c||''}">${l}${h}</label>`;
+show(`<h2 class="font-bold mb-3">Nueva orden de trabajo</h2><div class="grid grid-cols-1 sm:grid-cols-2 gap-2">${L(0,'Activo',`<select id="o_a" onchange="otA()" class="${IN}">${S.a.map(x=>`<option value="${x.id}" ${x.id===a.id?'selected':''}>${R[x.rubro].e} ${esc(x.nombre)}</option>`).join('')}</select>`,'sm:col-span-2')}${L(0,'Tipo',`<select id="o_t" class="${IN}">${TP.map(x=>`<option>${x}</option>`).join('')}</select>`)}${L(0,'Fecha',`<input id="o_f" type="date" value="${iso(T)}" class="${IN}">`)}${L(0,'Responsable',`<input id="o_r" value="${esc(a.resp)}" class="${IN}">`)}${L(0,'Costo (CLP)',`<input id="o_c" type="number" class="${IN}">`)}${L(0,'Descripción',`<textarea id="o_d" rows="2" class="${IN}"></textarea>`,'sm:col-span-2')}${L(0,'Repuestos',`<input id="o_p" class="${IN}">`,'sm:col-span-2')}<div id="o_l" class="sm:col-span-2"></div></div><p id="er" class="text-red-600 text-sm mt-2"></p><div class="flex justify-end gap-2 mt-3">${cancel}<button onclick="saveOT()" class="${B1}">Cerrar OT y actualizar activo</button></div>`);otA()}
+function otA(){const a=S.a.find(x=>x.id===$('#o_a').value);$('#o_t').value=a.rubro==='edif'?TP[2]:TP[0];$('#o_r').value=a.resp||'';
+$('#o_l').innerHTML=a.rubro==='edif'?`<label class="block text-xs font-medium">Severidad tras la inspección<select id="o_x" class="${IN}">${['Leve','Moderado','Crítico'].map(x=>`<option ${a.sev===x?'selected':''}>${x}</option>`).join('')}</select></label>`:`<label class="block text-xs font-medium">${a.rubro==='veh'?'Odómetro al cierre (km)':'Horómetro al cierre (h)'}<input id="o_x" type="number" value="${a.rubro==='veh'?a.odo:a.hor}" class="${IN}"></label>`}
+function saveOT(){const a=S.a.find(x=>x.id===$('#o_a').value),f=$('#o_f').value,x=$('#o_x').value;if(!f)return $('#er').textContent='Indica la fecha de la orden.';
+S.ot.push({id:'o'+Date.now(),aid:a.id,an:a.nombre,rubro:a.rubro,tipo:$('#o_t').value,fecha:f,resp:$('#o_r').value,desc:$('#o_d').value,costo:Number($('#o_c').value)||0,rep:$('#o_p').value,lect:x});
+a.ult=f;
+if(a.rubro==='veh'){const L=Number(x)||a.odo;a.odo=L;a.proxKm=L+Number(a.intKm);if(/Revisi/.test(a.tarea))a.rt=iso(addM(P(f),12))}
+if(a.rubro==='bomba'||a.rubro==='gen'){const L=Number(x)||a.hor;a.hor=L;a.proxH=L+Number(a.intH)}
+if(a.rubro==='edif')a.sev=x;
+save();hide();render()}
+
+const SK={edif:'Edificios',veh:'Vehículos',bomba:'Bombas',gen:'Generadores'};let DL=null;
+if(window.claude&&window.claude.use)window.claude.use('downloads').then(x=>{DL=x}).catch(()=>{});
+function expXLSX(){const msg=m=>show(`<p class="mb-3">${m}</p><div class="text-right"><button onclick="hide()" class="${B2}">Cerrar</button></div>`);
+if(typeof XLSX==='undefined')return msg('No se pudo cargar el módulo de Excel. Revisa tu conexión y recarga la página.');
+const wb=XLSX.utils.book_new(),op={cellDates:true,dateNF:'dd/mm/yyyy'},dt=s=>s?P(s):'',c=[0,0,0];S.a.forEach(a=>c[st(a).l]++);
+const w0=XLSX.utils.aoa_to_sheet([['Gestor Integral de Mantenimiento & Activos'],['Exportado el',F(iso(T))],[],['Total de activos',S.a.length],['Al día',c[0]],['Próximos a vencer',c[1]],['Vencidos o críticos',c[2]],['Cumplimiento (%)',S.a.length?Math.round(c[0]/S.a.length*100):0],['Órdenes de trabajo',S.ot.length]]);w0['!cols']=[{wch:36},{wch:16}];XLSX.utils.book_append_sheet(wb,w0,'Resumen');
+Object.keys(R).forEach(k=>{const f=R[k].f,hd=[...f.map(x=>x[1]),'Estado','Detalle'],rows=S.a.filter(a=>a.rubro===k).map(a=>{const o={},s=st(a);f.forEach(([key,l,t])=>{o[l]=t==='d'?dt(a[key]):a[key]});o['Estado']=LB[s.l];o['Detalle']=s.m.t;return o}),ws=XLSX.utils.json_to_sheet(rows,{...op,header:hd});ws['!cols']=hd.map(h=>({wch:Math.max(h.length,12)+2}));XLSX.utils.book_append_sheet(wb,ws,SK[k])});
+const hO=['Fecha','Tipo','Activo','Rubro','Responsable','Descripción','Costo (CLP)','Repuestos','Lectura / severidad'],ro=[...S.ot].sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(o=>({'Fecha':dt(o.fecha),'Tipo':o.tipo,'Activo':o.an,'Rubro':R[o.rubro]?R[o.rubro].n:'','Responsable':o.resp,'Descripción':o.desc,'Costo (CLP)':o.costo,'Repuestos':o.rep,'Lectura / severidad':o.lect===''||isNaN(o.lect)?o.lect:Number(o.lect)})),wo=XLSX.utils.json_to_sheet(ro,{...op,header:hO});
+wo['!cols']=hO.map(h=>({wch:h==='Descripción'?40:Math.max(h.length,12)+2}));XLSX.utils.book_append_sheet(wb,wo,'Órdenes de trabajo');
+const buf=XLSX.write(wb,{bookType:'xlsx',type:'array',cellDates:true});
+if(!DL)return msg('Este navegador no permite guardar archivos desde esta página. Usa “💾 Respaldo” para conservar tus datos, o abre la página desde claude.ai.');
+DL.save({filename:'gestor-mantenimiento_'+iso(T)+'.xlsx',data:new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}).then(()=>msg('✅ Archivo Excel guardado: una hoja de resumen, una por rubro y otra con las órdenes de trabajo.'),e=>msg(e&&e.code==='declined'?'Descarga cancelada.':'No se pudo guardar el archivo (código: '+esc(e&&e.code||'desconocido')+').'))}
+
+/* ===== Respaldo JSON ===== */
+function bkLast(){try{return localStorage.getItem('cmms_bk')}catch(e){return null}}
+function bkStamp(){try{localStorage.setItem('cmms_bk',iso(T))}catch(e){}render()}
+function bkNote(){const d=bkLast(),n=d?-dl(P(d)):null;return n===null||n>30?`<div class="${card} border-l-4 border-l-amber-500 p-3 mb-3 text-sm flex items-center gap-3"><span class="flex-1">${n===null?'Aún no has guardado un respaldo de tus datos.':`Tu último respaldo fue hace ${n} días.`} Tus datos viven solo en este navegador.</span><button onclick="bkModal()" class="${B1}">Respaldar ahora</button></div>`:''}
+function bkModal(){const d=bkLast();show(`<h2 class="font-bold mb-1">💾 Respaldo de tu información</h2><p class="text-sm mb-3">Último respaldo: <b>${d?F(d):'nunca'}</b>. Hoy tienes ${S.a.length} activos y ${S.ot.length} órdenes de trabajo.</p><div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4"><button onclick="bkExp()" class="${B1}">Guardar respaldo (exportar)</button><button onclick="bkImpForm()" class="${B2}">Restaurar respaldo (importar)</button></div><h3 class="font-semibold text-sm mb-1">Cómo gestionar tu información</h3><ol class="list-decimal pl-5 text-sm space-y-1"><li>Pulsa “Guardar respaldo” y luego “Copiar”. Ese texto contiene todos tus activos y órdenes de trabajo.</li><li>Pégalo en un lugar que tú controles: Bloc de notas, la app Notas del celular, un correo enviado a ti mismo o un documento en la nube. Ponle un nombre con la fecha, por ejemplo “respaldo-mantenimiento-${iso(T)}”.</li><li>Repite el respaldo después de cambios importantes o al menos una vez al mes. Si pasan más de 30 días, el Dashboard te lo recuerda.</li><li>Para recuperar tus datos, o para usarlos en otro computador o celular, abre “Restaurar respaldo”, pega el texto completo (desde la primera llave { hasta la última }) y pulsa “Revisar respaldo”. No cambia nada hasta que confirmes.</li><li>No edites el texto a mano y conserva al menos dos copias: la más reciente y la anterior.</li></ol><div class="text-right mt-3"><button onclick="hide()" class="${B2}">Cerrar</button></div>`)}
+function bkExp(){const t=JSON.stringify({app:'gestor-mantenimiento',version:1,exportado:new Date().toISOString(),activos:S.a,ot:S.ot},null,2);window._bk=t;show(`<h2 class="font-bold mb-2">Tu respaldo</h2><p class="text-sm mb-2">Pulsa “Copiar” y pega el texto en un lugar seguro. Si “Descargar” funciona en tu navegador, se guarda como archivo .json.</p><textarea id="bk_t" readonly rows="10" oncopy="bkStamp()" class="${IN} font-mono text-xs">${esc(t)}</textarea><p id="er" class="text-sm mt-1"></p><div class="flex justify-end gap-2 mt-3"><button onclick="bkModal()" class="${B2}">Volver</button><button onclick="bkDl()" class="${B2}">Descargar</button><button onclick="bkCopy()" class="${B1}">Copiar</button></div>`)}
+function bkCopy(){$('#bk_t').select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}$('#er').textContent=ok?'Copiado. Ahora pégalo en tu Bloc de notas o Notas.':'No se pudo copiar solo: mantén pulsado el texto y elige “Copiar”, o usa Ctrl+C en el computador.';if(ok)bkStamp()}
+function bkDl(){if(!DL)return $('#er').textContent='La descarga directa no está disponible aquí. Usa “Copiar”.';DL.save({filename:'respaldo_mantenimiento_'+iso(T)+'.json',data:window._bk}).then(()=>{$('#er').textContent='Archivo guardado.';bkStamp()},e=>{$('#er').textContent=e&&e.code==='declined'?'Descarga cancelada.':'No se pudo guardar. Usa “Copiar”.'})}
+function bkImpForm(){show(`<h2 class="font-bold mb-2">Restaurar respaldo</h2><p class="text-sm mb-2">Pega aquí el texto completo de tu respaldo. Nada cambia hasta que confirmes.</p><textarea id="bk_t" rows="10" placeholder="Pega aquí el respaldo…" class="${IN} font-mono text-xs"></textarea><p id="er" class="text-red-600 text-sm mt-1"></p><div class="flex justify-end gap-2 mt-3"><button onclick="bkModal()" class="${B2}">Volver</button><button onclick="bkRev()" class="${B1}">Revisar respaldo</button></div>`)}
+function bkCheck(d){if(!d||!Array.isArray(d.activos)||!Array.isArray(d.ot))return'Este texto no es un respaldo de la aplicación: faltan las listas “activos” y “ot”.';const ids=new Set(),rx=/^\d{4}-\d{2}-\d{2}$/;
+for(const a of d.activos){if(!a||!R[a.rubro]||!a.id||ids.has(a.id))return'Hay un activo sin identificador, repetido o con un rubro desconocido.';ids.add(a.id);
+for(const[k,l,t,o]of R[a.rubro].f){const v=a[k],n=`“${a.nombre||a.id}”`;
+if(t==='n'){if(typeof v!=='number'||!isFinite(v))return`El activo ${n} tiene un número inválido en “${l}”.`}
+else if(t==='d'){if(typeof v!=='string'||!rx.test(v)||isNaN(P(v)))return`El activo ${n} tiene una fecha inválida en “${l}”.`}
+else if(t==='s'){if(!o.includes(v))return`El activo ${n} tiene un valor no permitido en “${l}”.`}
+else{if(k==='nombre'&&(typeof v!=='string'||!v.trim()))return'Hay un activo sin nombre.';a[k]=v==null?'':String(v)}}}
+for(const o of d.ot){if(!o||!o.id||typeof o.tipo!=='string'||typeof o.fecha!=='string'||!rx.test(o.fecha))return'Hay una orden de trabajo con datos incompletos o con fecha inválida.'}
+return''}
+function bkRev(){let d;const err=m=>{$('#er').textContent=m};try{d=JSON.parse($('#bk_t').value.trim())}catch(x){return err('El texto no es un respaldo válido o está incompleto. Cópialo entero, desde la primera llave { hasta la última }.')}
+const e=bkCheck(d);if(e)return err(e);window._imp=d;
+show(`<h2 class="font-bold mb-2">Respaldo válido</h2><p class="text-sm mb-2">Contiene <b>${d.activos.length} activos</b> y <b>${d.ot.length} órdenes de trabajo</b>${typeof d.exportado==='string'?`, exportado el ${F(d.exportado.slice(0,10))}`:''}.</p><p class="text-sm mb-4">Al confirmar se <b>reemplazan</b> tus ${S.a.length} activos y ${S.ot.length} órdenes de trabajo actuales. Si no tienes copia de lo actual, cancela y expórtalo antes.</p><div class="flex justify-end gap-2">${cancel}<button onclick="bkApply()" class="${BR}">Reemplazar mis datos</button></div>`)}
+function bkApply(){S.a=window._imp.activos;S.ot=window._imp.ot;save();render();show(`<p class="mb-3">✅ Respaldo restaurado: ${S.a.length} activos y ${S.ot.length} órdenes de trabajo.</p><div class="text-right"><button onclick="hide()" class="${B1}">Cerrar</button></div>`)}
+render();
+</script>
+</body>
+</html>
